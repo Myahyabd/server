@@ -86,6 +86,23 @@ router.get('/analytics', protect, adminOrModerator, async (req, res) => {
       }
     });
 
+    // Subtract recorded loan repayments from totalRevenue
+    try {
+      const Loan = require('../models/Loan');
+      const allLoans = await Loan.find() || [];
+      let totalRepayments = 0;
+      allLoans.forEach(loan => {
+        if (loan.repayments && Array.isArray(loan.repayments)) {
+          loan.repayments.forEach(rep => {
+            totalRepayments += (rep.amountPaid || 0);
+          });
+        }
+      });
+      totalRevenue = Math.max(0, totalRevenue - totalRepayments);
+    } catch (loanErr) {
+      console.error('Failed to subtract loan repayments from totalRevenue:', loanErr);
+    }
+
     step = 'fetch-expenses';
     let expenseQuery = {};
     if (!isAdmin) {
@@ -124,6 +141,7 @@ router.get('/analytics', protect, adminOrModerator, async (req, res) => {
     if (isAdmin) {
       const productsList = await Product.find({}) || [];
       productsList.forEach(p => {
+        if (p.isBundle === true) return; // Exclude bundles/combos from stock calculations
         const isDig = p.isDigital === true;
         if (p.hasVariants && p.variants && p.variants.length > 0) {
           p.variants.forEach(v => {
@@ -324,7 +342,7 @@ router.get('/analytics', protect, adminOrModerator, async (req, res) => {
 // GET HOMEPAGE SETTINGS (Public)
 router.get('/settings', async (req, res) => {
   try {
-    let settings = await HomeSettings.findOne();
+    let settings = await HomeSettings.findOne().populate('specialOffer.selectedProducts');
     if (!settings) {
       settings = await HomeSettings.create({});
     }
@@ -363,8 +381,18 @@ router.put('/settings', protect, adminOnly, async (req, res) => {
     settings.statistics = req.body.statistics !== undefined ? req.body.statistics : settings.statistics;
     settings.trustBadges = req.body.trustBadges !== undefined ? req.body.trustBadges : settings.trustBadges;
 
+    if (req.body.specialOffer !== undefined) {
+      settings.specialOffer = req.body.specialOffer;
+    }
+
+    if (req.body.promoCta !== undefined) {
+      settings.promoCta = req.body.promoCta;
+    }
+
     await settings.save();
-    res.json(settings);
+    // Re-fetch to populate selected products before returning
+    const updatedSettings = await HomeSettings.findById(settings._id).populate('specialOffer.selectedProducts');
+    res.json(updatedSettings);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

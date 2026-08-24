@@ -61,7 +61,12 @@ const expenseSchema = mongoose.Schema(
     transportCost: { type: Number, default: 0 },
     packagingCost: { type: Number, default: 0 },
     miscCost: { type: Number, default: 0 },
-    isModeratorExpense: { type: Boolean, default: false }
+    isModeratorExpense: { type: Boolean, default: false },
+    moderatorUser: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    }
   },
   {
     timestamps: true,

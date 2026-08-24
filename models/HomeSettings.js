@@ -127,6 +127,24 @@ const homeSettingsSchema = mongoose.Schema(
         { title: 'Quality Products', subtitle: 'Pure & Premium Items', iconName: 'FaStar', enabled: true },
         { title: 'Customer Support', subtitle: 'Dedicated Assistance', iconName: 'FaHeadset', enabled: true }
       ]
+    },
+    specialOffer: {
+      name: { type: String, default: '' },
+      banner: { type: String, default: '' },
+      backgroundImage: { type: String, default: '' },
+      discount: { type: String, default: '' },
+      startAt: { type: Date },
+      endAt: { type: Date },
+      selectedProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
+      status: { type: String, enum: ['Active', 'Inactive'], default: 'Inactive' }
+    },
+    promoCta: {
+      show: { type: Boolean, default: true },
+      title: { type: String, default: 'Discover Halal Premium Lifestyle Products' },
+      description: { type: String, default: 'Premium Islamic Attar scents, honey, and organic lifestyle supplies delivered directly to your doorstep.' },
+      buttonText: { type: String, default: 'Explore Shop' },
+      buttonLink: { type: String, default: '/shop' },
+      backgroundImage: { type: String, default: '' }
     }
   },
   {

@@ -34,10 +34,8 @@ const orderSchema = mongoose.Schema(
 
         product: {
           type: mongoose.Schema.Types.ObjectId,
-
           ref: 'Product',
-
-          required: true,
+          required: false,
         },
         variant: {
           type: String,
@@ -58,6 +56,10 @@ const orderSchema = mongoose.Schema(
         profitMargin: {
           type: Number,
           default: 0,
+        },
+        isUnlisted: {
+          type: Boolean,
+          default: false,
         },
       },
     ],
@@ -119,6 +121,14 @@ const orderSchema = mongoose.Schema(
       type: String,
       enum: ['Paid', 'Due'],
       default: 'Paid',
+    },
+    dueDate: {
+      type: Date,
+      default: null,
+    },
+    dueWarningSentAt: {
+      type: Date,
+      default: null,
     },
 
     paymentDetails: {

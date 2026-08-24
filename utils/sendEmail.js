@@ -154,6 +154,85 @@ const sendNewOrderAlert = async (order) => {
   }
 };
 
+/**
+ * Sends a due bill alert to the admin when an order's payment is due.
+ * @param {Object} order - The order document containing due details.
+ */
+const sendDueBillAlert = async (order) => {
+  const host = process.env.EMAIL_HOST || 'smtp.gmail.com';
+  const port = Number(process.env.EMAIL_PORT) || 465;
+  const user = process.env.EMAIL_USER;
+  const pass = process.env.EMAIL_PASS;
+  const receiver = process.env.EMAIL_RECEIVER || user;
+
+  if (!user || !pass) {
+    console.log('\x1b[33m%s\x1b[0m', '[SMTP Notice] EMAIL_USER and EMAIL_PASS are not configured. Due bill alert email skipped.');
+    return;
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      auth: {
+        user,
+        pass,
+      },
+    });
+
+    const invoiceNo = order._id.toString().slice(-8).toUpperCase();
+    const dueDateStr = new Date(order.dueDate).toLocaleDateString('bn-BD');
+
+    const mailOptions = {
+      from: `"Nus Haat Store" <${user}>`,
+      to: receiver,
+      subject: `🚨 Due Bill Alert! Invoice #${invoiceNo} is due today`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+          <!-- Header -->
+          <div style="background-color: #e11d48; color: white; padding: 25px; text-align: center;">
+            <h1 style="margin: 0; font-size: 24px; font-weight: 900;">Nus Haat</h1>
+            <p style="margin: 5px 0 0 0; font-size: 13px; color: #ffe4e6; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">
+              Due Bill Alert
+            </p>
+          </div>
+          
+          <!-- Content Body -->
+          <div style="padding: 25px; color: #334155; line-height: 1.5;">
+            <h2 style="color: #0f172a; margin-top: 0; font-size: 18px; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px;">Remaining Payment Due Today!</h2>
+            <p style="margin: 8px 0;"><strong>Invoice No:</strong> #${invoiceNo}</p>
+            <p style="margin: 8px 0;"><strong>Due Date:</strong> ${dueDateStr}</p>
+            <p style="margin: 8px 0; color: #e11d48; font-size: 16px;"><strong>Due Amount:</strong> ৳${order.dueAmount}</p>
+            <p style="margin: 8px 0;"><strong>Total Price:</strong> ৳${order.totalPrice}</p>
+            <p style="margin: 8px 0;"><strong>Amount Paid so far:</strong> ৳${order.amountPaid}</p>
+            
+            <!-- Customer Info -->
+            <h3 style="color: #143D60; margin: 20px 0 10px 0; font-size: 15px; border-bottom: 1px solid #f1f5f9; padding-bottom: 5px;">
+              Customer Info
+            </h3>
+            <p style="margin: 5px 0;"><strong>Name:</strong> ${order.shippingAddress?.fullName}</p>
+            <p style="margin: 5px 0;"><strong>Phone:</strong> ${order.shippingAddress?.phone}</p>
+            <p style="margin: 5px 0;"><strong>Address:</strong> ${order.shippingAddress?.address}</p>
+            <p style="margin: 5px 0;"><strong>Location:</strong> ${order.shippingAddress?.thana}, ${order.shippingAddress?.district}, ${order.shippingAddress?.division || ''}</p>
+          </div>
+          
+          <!-- Footer -->
+          <div style="background-color: #f1f5f9; padding: 15px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0;">
+            This is an automated due bill alert sent to you by the Nus Haat system.
+          </div>
+        </div>
+      `,
+    };
+
+    const info = await transporter.sendMail(mailOptions);
+    console.log(`[SMTP Success] Due bill notification email sent to ${receiver}. Message ID: ${info.messageId}`);
+  } catch (error) {
+    console.error('[SMTP Error] Failed to send due bill notification email:', error);
+  }
+};
+
 module.exports = {
   sendNewOrderAlert,
+  sendDueBillAlert,
 };

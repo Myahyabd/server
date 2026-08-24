@@ -638,6 +638,30 @@ router.post('/', protect, async (req, res) => {
     let landedCostTotal = 0;
 
     for (const item of orderItems) {
+      if (item.isUnlisted) {
+        const itemQty = Number(item.qty || 1);
+        const itemPrice = Number(item.price || 0);
+        const itemBuyingCost = Number(item.buyingCost || 0);
+
+        subtotal += roundMoney(itemPrice * itemQty);
+        landedCostTotal += roundMoney(itemBuyingCost * itemQty);
+
+        calculatedOrderItems.push({
+          product: null,
+          name: item.name,
+          image: item.image || 'https://placehold.co/600x600?text=Unlisted+Product',
+          price: roundMoney(itemPrice),
+          buyingCost: roundMoney(itemBuyingCost),
+          qty: itemQty,
+          variant: '',
+          moderatorPrice: roundMoney(itemPrice),
+          sellingPrice: roundMoney(itemPrice),
+          profitMargin: roundMoney(itemPrice - itemBuyingCost),
+          isUnlisted: true
+        });
+        continue;
+      }
+
       const product = await Product.findById(item.product).populate('bundleItems.product');
       if (!product) {
         return res.status(404).json({ message: `Product ${item.name} not found` });
@@ -880,7 +904,14 @@ router.post('/', protect, async (req, res) => {
     const finalSubtotal = isGift ? 0 : roundMoney(subtotal - finalDiscount);
     const totalPrice = roundMoney(finalSubtotal + deliveryCharge + codCharge);
 
-    const isModeratorOrder = req.body.isModeratorOrder !== undefined ? req.body.isModeratorOrder : (req.user.role === 'moderator');
+    let isModeratorOrder = req.body.isModeratorOrder !== undefined ? req.body.isModeratorOrder : (req.user.role === 'moderator');
+    let moderatorUserObj = isModeratorOrder ? req.user.id : null;
+
+    if (req.user && req.user.role === 'admin' && req.body.moderatorUser) {
+      isModeratorOrder = true;
+      moderatorUserObj = req.body.moderatorUser;
+    }
+
     const moderatorProfitTotal = isModeratorOrder
       ? roundMoney(calculatedOrderItems.reduce((sum, item) => sum + (item.profitMargin * item.qty), 0))
       : 0;
@@ -1011,12 +1042,13 @@ router.post('/', protect, async (req, res) => {
       } : undefined,
       status: isOffline ? 'Delivered' : 'Pending',
       isDelivered: !!isOffline,
-      deliveredAt: isOffline ? Date.now() : null,
-      receivedBy: isOffline ? req.user.id : null,
+      deliveredAt: isOffline ? (req.body.date ? new Date(req.body.date) : Date.now()) : null,
+      createdAt: req.body.date ? new Date(req.body.date) : undefined,
+      receivedBy: isOffline ? (moderatorUserObj || req.user.id) : null,
       createdBy: req.user.id,
       salesChannel: isOffline ? (salesChannel || 'Offline') : 'Online',
       isModeratorOrder,
-      moderatorUser: isModeratorOrder ? req.user.id : null,
+      moderatorUser: moderatorUserObj,
       moderatorProfitTotal,
       isAffiliateOrder,
       affiliateUser,
@@ -1450,7 +1482,7 @@ router.put('/:id/status', protect, adminOrModerator, async (req, res) => {
 });
 
 // ===================================
-// PAY DUE AMOUNT
+// PAY DUE AMOUNT / UPDATE DUE DATE
 // ===================================
 router.patch('/:id/pay-due', protect, async (req, res) => {
   try {
@@ -1458,20 +1490,35 @@ router.patch('/:id/pay-due', protect, async (req, res) => {
     if (!order) return res.status(404).json({ message: 'Order not found' });
 
     const paymentAmount = Number(req.body.paymentAmount) || 0;
-    if (paymentAmount <= 0) {
-      return res.status(400).json({ message: 'Payment amount must be greater than zero' });
+    const newDueDate = req.body.newDueDate; // e.g. "2026-08-30" or null
+
+    if (paymentAmount <= 0 && !newDueDate) {
+      return res.status(400).json({ message: 'Provide either a payment amount or a new due date' });
     }
 
-    order.amountPaid += paymentAmount;
-    order.dueAmount = Math.max(0, order.totalPrice - order.amountPaid);
+    if (paymentAmount > 0) {
+      order.amountPaid += paymentAmount;
+      order.dueAmount = Math.max(0, order.totalPrice - order.amountPaid);
+    }
 
     if (order.dueAmount === 0) {
       order.dueStatus = 'Paid';
       order.paymentStatus = 'Paid';
+      order.dueDate = null;
+      order.dueWarningSentAt = null;
+    } else {
+      order.dueStatus = 'Due';
+      if (order.paymentStatus === 'Paid') {
+        order.paymentStatus = 'Unpaid';
+      }
+      if (newDueDate !== undefined) {
+        order.dueDate = newDueDate ? new Date(newDueDate) : null;
+        order.dueWarningSentAt = null; // reset warning trigger for new due date
+      }
     }
 
     await order.save();
-    res.json({ message: 'Due payment successfully recorded', order });
+    res.json({ message: 'Due bill successfully updated', order });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

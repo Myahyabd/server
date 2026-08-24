@@ -271,9 +271,23 @@ router.post('/', protect, adminOrModerator, async (req, res) => {
       }
     }
 
+    let targetUserId = req.user.id;
+    let targetUserName = req.user.name;
+    let moderatorUserObj = null;
+
+    if (req.user.role === 'admin' && req.body.moderatorUser) {
+      targetUserId = req.body.moderatorUser;
+      const modUserObj = await User.findById(req.body.moderatorUser);
+      if (modUserObj) {
+        targetUserName = modUserObj.name;
+        moderatorUserObj = modUserObj._id;
+      }
+    }
+
     const expense = await Expense.create({
-      user: req.user.id,
-      userName: req.user.name,
+      user: targetUserId,
+      userName: targetUserName,
+      moderatorUser: moderatorUserObj,
       title,
       category,
       amount: Number(amount),
@@ -385,6 +399,20 @@ router.put('/:id', protect, adminOrModerator, async (req, res) => {
     expense.courierCost = courierCost !== undefined ? Number(courierCost) : expense.courierCost;
     expense.packagingCost = packagingCost !== undefined ? Number(packagingCost) : expense.packagingCost;
     expense.selectedVariant = selectedVariant || undefined;
+
+    if (req.user.role === 'admin' && req.body.moderatorUser !== undefined) {
+      expense.moderatorUser = req.body.moderatorUser || null;
+      if (req.body.moderatorUser) {
+        expense.user = req.body.moderatorUser;
+        const modUserObj = await User.findById(req.body.moderatorUser);
+        if (modUserObj) {
+          expense.userName = modUserObj.name;
+        }
+      } else {
+        expense.user = req.user.id;
+        expense.userName = req.user.name;
+      }
+    }
 
     await expense.save();
 

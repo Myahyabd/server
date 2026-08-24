@@ -631,8 +631,14 @@ router.put(
       product.affiliateImages = req.body.affiliateImages || product.affiliateImages;
 
       product.price = req.body.price ?? product.price;
-
-      product.salePrice = req.body.salePrice;
+      product.discount = req.body.discount ?? product.discount;
+      if (req.body.discount !== undefined) {
+        product.salePrice = req.body.discount > 0
+          ? Math.round(product.price - (product.price * req.body.discount / 100))
+          : req.body.salePrice;
+      } else {
+        product.salePrice = req.body.salePrice;
+      }
 
       product.moderatorPrice = req.body.moderatorPrice;
       product.resellerPrice = req.body.resellerPrice;

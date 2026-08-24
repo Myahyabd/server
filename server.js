@@ -123,6 +123,40 @@ app.use('/api/affiliates', affiliateRoutes);
 app.use('/api/adjustments', stockAdjustmentRoutes);
 app.use('/api/loans', loanRoutes);
 
+// Background Job: Check for due bills that reached their due date and email admin
+const checkDueBillsAndAlert = async () => {
+  try {
+    const Order = require('./models/Order');
+    const { sendDueBillAlert } = require('./utils/sendEmail');
+
+    const todayEnd = new Date();
+    todayEnd.setHours(23, 59, 59, 999);
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    const dueOrders = await Order.find({
+      dueStatus: 'Due',
+      dueDate: { $ne: null, $lte: todayEnd },
+      $or: [
+        { dueWarningSentAt: null },
+        { dueWarningSentAt: { $lt: todayStart } }
+      ]
+    });
+
+    if (dueOrders.length > 0) {
+      console.log(`[Due Bill Job] Found ${dueOrders.length} due orders for warning alerts.`);
+      for (const order of dueOrders) {
+        await sendDueBillAlert(order);
+        order.dueWarningSentAt = new Date();
+        await order.save();
+      }
+    }
+  } catch (error) {
+    console.error('[Due Bill Job Error] Failed to run due checks:', error);
+  }
+};
+
 // MONGODB
 const connectDB = () => {
   mongoose
@@ -138,6 +172,26 @@ const connectDB = () => {
       } catch (err) {
         console.log('Note: email_1 index was not dropped (probably already removed or did not exist)');
       }
+
+      try {
+        const Order = require('./models/Order');
+        const updateRes = await Order.collection.updateMany(
+          { moderatorUser: { $ne: null } },
+          [
+            { $set: { receivedBy: "$moderatorUser" } }
+          ]
+        );
+        if (updateRes.modifiedCount > 0) {
+          console.log(`[Migration] Migrated ${updateRes.modifiedCount} old moderator orders' handlers successfully.`);
+        }
+      } catch (migrationErr) {
+        console.error('[Migration Error] Failed to migrate handlers:', migrationErr);
+      }
+      
+      // Run due check immediately on startup
+      checkDueBillsAndAlert();
+      // Run due check every 1 hour
+      setInterval(checkDueBillsAndAlert, 60 * 60 * 1000);
     })
     .catch(err => {
       console.log('MongoDB connection error:', err.message);
