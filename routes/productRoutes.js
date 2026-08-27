@@ -45,14 +45,35 @@ router.post(
 
   async (req, res) => {
     try {
-      const product = await Product.create({
+      const sanitizedBody = {
         ...req.body,
-
+        price: req.body.price === '' ? 0 : Number(req.body.price || 0),
+        salePrice: req.body.salePrice === '' ? 0 : Number(req.body.salePrice || 0),
+        discount: req.body.discount === '' ? 0 : Number(req.body.discount || 0),
+        moderatorPrice: req.body.moderatorPrice === '' ? 0 : Number(req.body.moderatorPrice || 0),
+        resellerPrice: req.body.resellerPrice === '' ? 0 : Number(req.body.resellerPrice || 0),
+        vipPrice: req.body.vipPrice === '' ? 0 : Number(req.body.vipPrice || 0),
+        wholesalePrice: req.body.wholesalePrice === '' ? 0 : Number(req.body.wholesalePrice || 0),
+        buyingPrice: req.body.buyingPrice === '' ? 0 : Number(req.body.buyingPrice || 0),
+        landedCost: req.body.landedCost === '' ? 0 : Number(req.body.landedCost || 0),
+        stock: req.body.isDigital ? 999999 : (req.body.stock === '' ? 0 : Number(req.body.stock || 0)),
+        bundleItems: Array.isArray(req.body.bundleItems) ? req.body.bundleItems.filter(b => b && b.product) : [],
+        chapters: Array.isArray(req.body.chapters) ? req.body.chapters.map(c => ({
+          title: c.title || '',
+          content: c.content || '',
+          subChapters: Array.isArray(c.subChapters) ? c.subChapters.map(sc => ({
+            title: sc.title || '',
+            content: sc.content || ''
+          })) : []
+        })) : [],
         createdBy: req.user.id,
-      });
+      };
+
+      const product = await Product.create(sanitizedBody);
 
       res.status(201).json(product);
     } catch (error) {
+      console.error('Error creating product:', error);
       res.status(500).json({
         message: error.message,
       });
@@ -624,55 +645,70 @@ router.put(
         });
       }
 
-      product.name = req.body.name || product.name;
+      if (req.body.name !== undefined) product.name = req.body.name;
+      if (req.body.images !== undefined) product.images = req.body.images;
+      if (req.body.affiliateImages !== undefined) product.affiliateImages = req.body.affiliateImages;
 
-      product.images = req.body.images || product.images;
-
-      product.affiliateImages = req.body.affiliateImages || product.affiliateImages;
-
-      product.price = req.body.price ?? product.price;
-      product.discount = req.body.discount ?? product.discount;
+      if (req.body.price !== undefined) product.price = req.body.price === '' ? 0 : Number(req.body.price);
+      if (req.body.discount !== undefined) product.discount = req.body.discount === '' ? 0 : Number(req.body.discount);
       if (req.body.discount !== undefined) {
-        product.salePrice = req.body.discount > 0
-          ? Math.round(product.price - (product.price * req.body.discount / 100))
-          : req.body.salePrice;
-      } else {
-        product.salePrice = req.body.salePrice;
+        product.salePrice = Number(product.discount) > 0
+          ? Math.round(Number(product.price) - (Number(product.price) * Number(product.discount) / 100))
+          : (req.body.salePrice === '' ? 0 : Number(req.body.salePrice || 0));
+      } else if (req.body.salePrice !== undefined) {
+        product.salePrice = req.body.salePrice === '' ? 0 : Number(req.body.salePrice);
       }
 
-      product.moderatorPrice = req.body.moderatorPrice;
-      product.resellerPrice = req.body.resellerPrice;
+      if (req.body.moderatorPrice !== undefined) product.moderatorPrice = req.body.moderatorPrice === '' ? 0 : Number(req.body.moderatorPrice);
+      if (req.body.resellerPrice !== undefined) product.resellerPrice = req.body.resellerPrice === '' ? 0 : Number(req.body.resellerPrice);
+      if (req.body.vipPrice !== undefined) product.vipPrice = req.body.vipPrice === '' ? 0 : Number(req.body.vipPrice);
+      if (req.body.wholesalePrice !== undefined) product.wholesalePrice = req.body.wholesalePrice === '' ? 0 : Number(req.body.wholesalePrice);
+      if (req.body.buyingPrice !== undefined) product.buyingPrice = req.body.buyingPrice === '' ? 0 : Number(req.body.buyingPrice);
+      if (req.body.landedCost !== undefined) product.landedCost = req.body.landedCost === '' ? 0 : Number(req.body.landedCost);
 
-      product.shortDesc = req.body.shortDesc || product.shortDesc;
+      if (req.body.shortDesc !== undefined) product.shortDesc = req.body.shortDesc;
+      if (req.body.fullDesc !== undefined) product.fullDesc = req.body.fullDesc;
+      if (req.body.category !== undefined) product.category = req.body.category;
+      if (req.body.keywords !== undefined) product.keywords = req.body.keywords;
+      if (req.body.brand !== undefined) product.brand = req.body.brand;
+      if (req.body.stock !== undefined) product.stock = req.body.isDigital ? 999999 : (req.body.stock === '' ? 0 : Number(req.body.stock));
 
-      product.fullDesc = req.body.fullDesc || product.fullDesc;
+      if (req.body.hasVariants !== undefined) product.hasVariants = req.body.hasVariants;
+      if (req.body.variants !== undefined) product.variants = req.body.variants;
 
-      product.category = req.body.category || product.category;
+      if (req.body.isBundle !== undefined) product.isBundle = req.body.isBundle;
+      if (req.body.bundleItems !== undefined) {
+        product.bundleItems = Array.isArray(req.body.bundleItems)
+          ? req.body.bundleItems.filter(b => b && b.product)
+          : [];
+      }
 
-      product.keywords = req.body.keywords ?? product.keywords;
+      if (req.body.isDigital !== undefined) product.isDigital = req.body.isDigital;
+      if (req.body.digitalType !== undefined) product.digitalType = req.body.digitalType;
+      if (req.body.pdfUrl !== undefined) product.pdfUrl = req.body.pdfUrl;
 
-      product.brand = req.body.brand ?? product.brand;
-
-      product.stock = req.body.stock ?? product.stock;
-
-      product.hasVariants = req.body.hasVariants ?? product.hasVariants;
-
-      product.variants = req.body.variants || product.variants;
-
-      product.isBundle = req.body.isBundle ?? product.isBundle;
-      product.bundleItems = req.body.bundleItems ?? product.bundleItems;
-
-      product.isDigital = req.body.isDigital ?? product.isDigital;
-      product.digitalType = req.body.digitalType ?? product.digitalType;
-      product.pdfUrl = req.body.pdfUrl ?? product.pdfUrl;
-      product.chapters = req.body.chapters ?? product.chapters;
+      if (req.body.chapters !== undefined) {
+        product.chapters = Array.isArray(req.body.chapters)
+          ? req.body.chapters.map(c => ({
+              title: c.title || '',
+              content: c.content || '',
+              subChapters: Array.isArray(c.subChapters)
+                ? c.subChapters.map(sc => ({
+                    title: sc.title || '',
+                    content: sc.content || ''
+                  }))
+                : []
+            }))
+          : [];
+      }
 
       const updatedProduct = await product.save();
 
       res.json(updatedProduct);
     } catch (error) {
+      console.error('Error updating product:', error);
       res.status(500).json({
-        message: error.message,
+        message: error.message || 'Server error updating product',
       });
     }
   },
