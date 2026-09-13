@@ -41,6 +41,7 @@ const contactRoutes = require('./routes/contactRoutes');
 const affiliateRoutes = require('./routes/affiliateRoutes');
 const stockAdjustmentRoutes = require('./routes/stockAdjustmentRoutes');
 const loanRoutes = require('./routes/loanRoutes');
+const landingPageRoutes = require('./routes/landingPageRoutes');
 
 const app = express();
 
@@ -123,6 +124,7 @@ app.use('/api/contacts', contactRoutes);
 app.use('/api/affiliates', affiliateRoutes);
 app.use('/api/adjustments', stockAdjustmentRoutes);
 app.use('/api/loans', loanRoutes);
+app.use('/api/landing-pages', landingPageRoutes);
 
 // Background Job: Check for due bills that reached their due date and email admin
 const checkDueBillsAndAlert = async () => {
