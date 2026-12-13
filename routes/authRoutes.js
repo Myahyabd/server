@@ -2,8 +2,9 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Otp = require('../models/Otp');
 const protect = require('../middleware/authMiddleware');
-const { sendSMS } = require('../config/smsHelper');
+const { sendOtpEmail } = require('../utils/sendEmail');
 const ActionLog = require('../models/ActionLog');
 
 const router = express.Router();
@@ -12,43 +13,43 @@ const validatePassword = (password) => {
   return password && password.length >= 6;
 };
 
-// 1. SEND OTP FOR REGISTRATION
+const normalizeEmail = (email) => {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+};
+
+const isValidEmail = (email) => {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+};
+
+// 1. SEND OTP FOR REGISTRATION (EMAIL)
 router.post('/send-otp', async (req, res) => {
   try {
-    const { phone } = req.body;
+    const email = normalizeEmail(req.body.email);
 
-    if (!phone) {
-      return res.status(400).json({ message: 'Phone number is required' });
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ message: 'Valid email address is required' });
     }
 
     // Check if user already exists and is verified
-    const existingUser = await User.findOne({ phone });
+    const existingUser = await User.findOne({ email });
     if (existingUser && existingUser.isVerified) {
-      return res.status(400).json({ message: 'Phone number already registered' });
+      return res.status(400).json({ message: 'Email address already registered' });
     }
 
     // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes validity
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes validity
 
-    let user = existingUser;
-    if (!user) {
-      // Create a temporary unverified user
-      user = new User({
-        name: 'Guest',
-        phone,
-        password: 'temp_password_hash', // Temporary password placeholder
-        isVerified: false,
-      });
-    }
+    await Otp.deleteMany({ email, purpose: 'register' });
+    await Otp.create({
+      email,
+      otp,
+      purpose: 'register',
+      verified: false,
+      expiresAt,
+    });
 
-    user.otp = otp;
-    user.otpExpires = otpExpires;
-    await user.save();
-
-    // Send OTP SMS
-    const message = `Your Nus Haat verification code is ${otp}. Valid for 10 minutes.`;
-    await sendSMS(phone, message);
+    await sendOtpEmail(email, otp, 'register');
 
     res.status(200).json({ message: 'OTP sent successfully' });
   } catch (error) {
@@ -56,30 +57,24 @@ router.post('/send-otp', async (req, res) => {
   }
 });
 
-// 2. VERIFY OTP FOR REGISTRATION
+// 2. VERIFY OTP FOR REGISTRATION (EMAIL)
 router.post('/verify-otp', async (req, res) => {
   try {
-    const { phone, otp } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const otp = req.body.otp ? String(req.body.otp).trim() : '';
 
-    if (!phone || !otp) {
-      return res.status(400).json({ message: 'Phone and OTP are required' });
+    if (!email || !otp) {
+      return res.status(400).json({ message: 'Email and OTP are required' });
     }
 
-    const user = await User.findOne({ phone });
-    if (!user) {
-      return res.status(400).json({ message: 'Invalid request' });
-    }
-
-    // Check OTP validity
-    if (!user.otp || user.otp !== otp || new Date() > user.otpExpires) {
+    const otpRecord = await Otp.findOne({ email, purpose: 'register' }).sort({ createdAt: -1 });
+    if (!otpRecord || otpRecord.otp !== otp || new Date() > otpRecord.expiresAt) {
       return res.status(400).json({ message: 'Invalid or expired OTP' });
     }
 
-    // Don't mark isVerified as true yet, or mark it so they can register
-    user.isVerified = true;
-    user.otp = null; // Clear OTP once verified
-    user.otpExpires = null;
-    await user.save();
+    otpRecord.verified = true;
+    otpRecord.expiresAt = new Date(Date.now() + 30 * 60 * 1000); // Allow 30 mins to complete registration
+    await otpRecord.save();
 
     res.status(200).json({ message: 'OTP verified successfully. You can now complete registration.' });
   } catch (error) {
@@ -87,13 +82,19 @@ router.post('/verify-otp', async (req, res) => {
   }
 });
 
-// 3. COMPLETE REGISTRATION (SAVE NAME AND PASSWORD)
+// 3. COMPLETE REGISTRATION (VERIFIED EMAIL + PASSWORD + NAME + PHONE)
 router.post('/register', async (req, res) => {
   try {
-    const { name, phone, password, email, role, address } = req.body;
+    const { name, password, role, address } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
 
-    if (!name || !phone || !password) {
-      return res.status(400).json({ message: 'All fields are required' });
+    if (!name || !email || !phone || !password) {
+      return res.status(400).json({ message: 'Name, email, phone, and password are required' });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ message: 'Valid email address is required' });
     }
 
     if (!validatePassword(password)) {
@@ -102,35 +103,58 @@ router.post('/register', async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ phone });
-    if (!user) {
-      return res.status(400).json({ message: 'Please verify phone number first' });
+    const verifiedOtp = await Otp.findOne({
+      email,
+      purpose: 'register',
+      verified: true,
+    }).sort({ createdAt: -1 });
+
+    if (!verifiedOtp || new Date() > verifiedOtp.expiresAt) {
+      return res.status(400).json({ message: 'Please verify your email address first' });
     }
 
-    if (!user.isVerified) {
-      return res.status(400).json({ message: 'Phone number is not verified' });
+    const existingEmailUser = await User.findOne({ email });
+    if (existingEmailUser && existingEmailUser.isVerified) {
+      return res.status(400).json({ message: 'Email address already registered' });
     }
 
-    if (email) {
-      const existingEmail = await User.findOne({ email });
-      if (existingEmail && existingEmail._id.toString() !== user._id.toString()) {
-        return res.status(400).json({ message: 'Email address already registered' });
-      }
-      user.email = email;
-    } else {
-      user.email = undefined;
+    const existingPhoneUser = await User.findOne({ phone });
+    if (
+      existingPhoneUser &&
+      (!existingEmailUser || existingPhoneUser._id.toString() !== existingEmailUser._id.toString())
+    ) {
+      return res.status(400).json({ message: 'Phone number already registered' });
     }
 
-    // Update user name and hash password
     const hashedPassword = await bcrypt.hash(password, 10);
-    user.name = name;
-    user.password = hashedPassword;
+
+    let user = existingEmailUser;
+    if (!user) {
+      user = new User({
+        name: name.trim(),
+        email,
+        phone,
+        password: hashedPassword,
+        isVerified: true,
+      });
+    } else {
+      user.name = name.trim();
+      user.email = email;
+      user.phone = phone;
+      user.password = hashedPassword;
+      user.isVerified = true;
+      user.otp = null;
+      user.otpExpires = null;
+    }
+
     if (role === 'moderator') {
       user.role = 'customer';
       user.isModeratorPending = true;
       user.address = address || '';
     }
+
     await user.save();
+    await Otp.deleteMany({ email, purpose: 'register' });
 
     try {
       await ActionLog.create({
@@ -165,29 +189,30 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// 4. PHONE LOGIN
+// 4. EMAIL LOGIN (WITH PHONE FALLBACK FOR EXISTING ACCOUNTS)
 router.post('/login', async (req, res) => {
   try {
-    const { phone, password } = req.body;
+    const { email, phone, password } = req.body;
+    const rawIdentifier = typeof email === 'string' && email.trim()
+      ? email.trim()
+      : (typeof phone === 'string' ? phone.trim() : '');
 
-    if (!phone || !password) {
-      return res.status(400).json({ message: 'Phone and password are required' });
+    if (!rawIdentifier || !password) {
+      return res.status(400).json({ message: 'Email and password are required' });
     }
 
-    // Find User (supports both phone and legacy email)
-    const user = await User.findOne({
-      $or: [
-        { phone: phone },
-        { email: phone }
-      ]
-    });
+    // Primary lookup by normalized email; fall back to phone for legacy accounts
+    let user = await User.findOne({ email: rawIdentifier.toLowerCase() });
+    if (!user) {
+      user = await User.findOne({ phone: rawIdentifier });
+    }
 
     if (!user) {
       return res.status(400).json({ message: 'User not registered' });
     }
 
     if (user.role === 'customer' && !user.isVerified) {
-      return res.status(400).json({ message: 'Phone number not verified' });
+      return res.status(400).json({ message: 'Email not verified' });
     }
 
     // Check Password
@@ -219,6 +244,7 @@ router.post('/login', async (req, res) => {
       user: {
         id: user._id,
         name: user.name,
+        email: user.email,
         phone: user.phone,
         role: user.role,
       },
@@ -228,29 +254,34 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// 5. SEND OTP FOR PASSWORD RESET
+// 5. SEND OTP FOR PASSWORD RESET (EMAIL)
 router.post('/forgot-password', async (req, res) => {
   try {
-    const { phone } = req.body;
+    const email = normalizeEmail(req.body.email);
 
-    if (!phone) {
-      return res.status(400).json({ message: 'Phone number is required' });
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ message: 'Valid email address is required' });
     }
 
-    const user = await User.findOne({ phone });
-    if (!user || !user.isVerified) {
-      return res.status(400).json({ message: 'Phone number not registered' });
+    const user = await User.findOne({ email });
+    if (!user || (user.role === 'customer' && !user.isVerified)) {
+      return res.status(400).json({ message: 'Email address not registered' });
     }
 
     // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otp = otp;
-    user.otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-    await user.save();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-    // Send SMS
-    const message = `Your Nus Haat password reset verification code is ${otp}. Valid for 10 minutes.`;
-    await sendSMS(phone, message);
+    await Otp.deleteMany({ email, purpose: 'reset-password' });
+    await Otp.create({
+      email,
+      otp,
+      purpose: 'reset-password',
+      verified: false,
+      expiresAt,
+    });
+
+    await sendOtpEmail(email, otp, 'reset-password');
 
     res.status(200).json({ message: 'Password reset OTP sent successfully' });
   } catch (error) {
@@ -258,12 +289,14 @@ router.post('/forgot-password', async (req, res) => {
   }
 });
 
-// 6. RESET PASSWORD WITH OTP
+// 6. RESET PASSWORD WITH EMAIL OTP
 router.post('/reset-password', async (req, res) => {
   try {
-    const { phone, otp, newPassword } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const otp = req.body.otp ? String(req.body.otp).trim() : '';
+    const { newPassword } = req.body;
 
-    if (!phone || !otp || !newPassword) {
+    if (!email || !otp || !newPassword) {
       return res.status(400).json({ message: 'All fields are required' });
     }
 
@@ -273,13 +306,13 @@ router.post('/reset-password', async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ phone });
+    const user = await User.findOne({ email });
     if (!user) {
       return res.status(400).json({ message: 'User not found' });
     }
 
-    // Check OTP
-    if (!user.otp || user.otp !== otp || new Date() > user.otpExpires) {
+    const otpRecord = await Otp.findOne({ email, purpose: 'reset-password' }).sort({ createdAt: -1 });
+    if (!otpRecord || otpRecord.otp !== otp || new Date() > otpRecord.expiresAt) {
       return res.status(400).json({ message: 'Invalid or expired OTP' });
     }
 
@@ -288,6 +321,8 @@ router.post('/reset-password', async (req, res) => {
     user.otp = null;
     user.otpExpires = null;
     await user.save();
+
+    await Otp.deleteMany({ email, purpose: 'reset-password' });
 
     res.status(200).json({ message: 'Password reset successfully' });
   } catch (error) {

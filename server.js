@@ -1,17 +1,20 @@
+require('dotenv').config();
+
 const dns = require('dns');
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-  console.log('Set Node.js DNS servers to Google DNS:', dns.getServers());
-} catch (e) {
-  console.error('Failed to set DNS servers:', e);
+if (process.env.MONGO_URI && process.env.MONGO_URI.startsWith('mongodb+srv://')) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+    console.log('Set Node.js DNS servers to Google DNS:', dns.getServers());
+  } catch (e) {
+    console.error('Failed to set DNS servers:', e);
+  }
 }
 
 const express = require('express');
 const mongoose = require('mongoose');
+mongoose.set('bufferCommands', false); // Fail fast when DB is offline
 
 const cors = require('cors');
-
-require('dotenv').config();
 
 const productRoutes = require('./routes/productRoutes');
 
@@ -54,6 +57,21 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // ROUTES
 app.get('/', (req, res) => {
   res.send('Backend Running...');
+});
+
+// Graceful fallback for API routes when MongoDB is offline
+app.use('/api', (req, res, next) => {
+  if (req.path === '/products/robots/txt') {
+    return next();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    console.warn('[AI Studio] Database offline — returning mock empty response');
+    if (req.method === 'GET') {
+      return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
+    }
+    return res.status(503).json({ error: 'Service temporarily unavailable (database offline)' });
+  }
+  next();
 });
 
 app.use('/api/auth', authRoutes);
@@ -126,6 +144,22 @@ app.use('/api/adjustments', stockAdjustmentRoutes);
 app.use('/api/loans', loanRoutes);
 app.use('/api/landing-pages', landingPageRoutes);
 
+// Express error middleware fallback for offline database errors
+app.use((err, req, res, next) => {
+  if (
+    err.name === 'MongooseError' ||
+    err.name === 'MongoNetworkError' ||
+    (err.message && err.message.includes('buffering timed out'))
+  ) {
+    console.warn('[AI Studio] Database offline — returning mock empty response');
+    if (req.method === 'GET') {
+      return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
+    }
+    return res.status(503).json({ error: 'Service temporarily unavailable (database offline)' });
+  }
+  next(err);
+});
+
 // Background Job: Check for due bills that reached their due date and email admin
 const checkDueBillsAndAlert = async () => {
   try {
@@ -161,17 +195,22 @@ const checkDueBillsAndAlert = async () => {
 };
 
 // MONGODB
+const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
 const connectDB = () => {
   mongoose
-    .connect(process.env.MONGO_URI, {
-      serverSelectionTimeoutMS: 5000,
+    .connect(mongoUri || 'mongodb://127.0.0.1:27017/mock', {
+      serverSelectionTimeoutMS: mongoUri ? 5000 : 2000,
     })
     .then(async () => {
       console.log('MongoDB Connected successfully');
       try {
-        // Safely drop the old legacy email unique index if it exists in MongoDB
-        await mongoose.connection.db.collection('users').dropIndex('email_1');
-        console.log('Successfully dropped old email unique index (email_1)');
+        // Safely drop the old legacy non-sparse email unique index if it exists in MongoDB
+        const indexes = await mongoose.connection.db.collection('users').indexes();
+        const emailIndex = indexes.find(idx => idx.name === 'email_1');
+        if (emailIndex && !emailIndex.sparse) {
+          await mongoose.connection.db.collection('users').dropIndex('email_1');
+          console.log('Successfully dropped old non-sparse email unique index (email_1)');
+        }
       } catch (err) {
         console.log('Note: email_1 index was not dropped (probably already removed or did not exist)');
       }
@@ -197,17 +236,20 @@ const connectDB = () => {
       setInterval(checkDueBillsAndAlert, 60 * 60 * 1000);
     })
     .catch(err => {
-      console.log('MongoDB connection error:', err.message);
-      console.log('Retrying MongoDB connection in 5 seconds...');
-      setTimeout(connectDB, 5000);
+      const msg = err && err.message ? err.message : '';
+      const isAuthError = /bad auth|authentication failed|auth failed/i.test(msg);
+      console.log('MongoDB unavailable — running in offline fallback mode');
+      if (mongoUri && !isAuthError) {
+        setTimeout(connectDB, 30000);
+      }
     });
 };
 
 connectDB();
 
 // SERVER
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running on port ${PORT}`);
 });

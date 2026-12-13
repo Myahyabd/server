@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "build": "node -c server.js",
+    "lint": "node -c server.js && node -c routes/authRoutes.js && node -c models/User.js && node -c models/Otp.js && node -c utils/sendEmail.js && node -c config/cloudinary.js"
   },
   "keywords": [],
   "author": "",

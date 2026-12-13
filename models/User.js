@@ -10,10 +10,15 @@ const userSchema = new mongoose.Schema({
     type: String,
     required: true,
     unique: true,
+    sparse: true,
+    trim: true,
   },
 
   email: {
     type: String,
+    trim: true,
+    lowercase: true,
+    unique: true,
     sparse: true,
   },
 
